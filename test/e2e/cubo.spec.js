@@ -17,7 +17,17 @@ test('cubo de vistas', async ({ page }) => {
     [...document.querySelectorAll('#viewcube-inner [data-cube]')].map((b) => b.dataset.cube).sort().join(','))
   check('el cubo tiene las 6 caras', cubeFaces === 'derecha,frontal,inferior,izquierda,superior,trasera', cubeFaces)
   await page.evaluate(() => document.querySelector('#viewcube-inner [data-cube="superior"]').click())
-  await page.waitForTimeout(600)
+  // En WebKit el primer frame tras el clic puede tardar mas que un toque fijo
+  // (p. ej. con WebGL por software en CI). Se espera al estado real del cubo,
+  // no a un tiempo, para no leer una cara activa que todavia es la anterior.
+  await page.waitForFunction(() => {
+    const v = window.dentalViewer
+    const face = document.querySelector('#viewcube-inner [data-cube="superior"]')
+    const inner = document.getElementById('viewcube-inner')
+    return v.camera.position.y > v.controls.target.y &&
+      face?.classList.contains('is-current') &&
+      inner?.style.transform.startsWith('matrix3d(')
+  }, null, { timeout: 15_000 })
   const cube = await page.evaluate(() => {
     const v = window.dentalViewer
     const above = v.camera.position.y > v.controls.target.y
@@ -26,7 +36,26 @@ test('cubo de vistas', async ({ page }) => {
     return { above, current, matrix }
   })
   check('clic en el cubo navega a la vista', cube.above === true)
-  check('el cubo resalta la vista activa y rota con la camara', cube.current === true && cube.matrix === true)
+  check('el cubo resalta la vista activa y rota con la camara',
+    cube.current === true && cube.matrix === true,
+    `activa=${cube.current} matriz=${cube.matrix}`)
+})
+
+// Colocar la camara desde codigo actualiza el cubo en el acto, sin esperar al
+// siguiente frame pintado (que en WebKit con WebGL por software puede tardar).
+test('el cubo refleja una vista programatica aunque no haya frames', async ({ page }) => {
+  await page.evaluate(() => window.dentalViewer.renderer.setAnimationLoop(null))
+  await page.evaluate(() => window.dentalViewer.setView('superior'))
+  const cube = await page.evaluate(() => {
+    const face = document.querySelector('#viewcube-inner [data-cube="superior"]')
+    const inner = document.getElementById('viewcube-inner')
+    return {
+      current: face.classList.contains('is-current'),
+      matrix: inner.style.transform.startsWith('matrix3d('),
+    }
+  })
+  check('el cubo se actualiza al colocar la camara', cube.current && cube.matrix,
+    `activa=${cube.current} matriz=${cube.matrix}`)
 })
 
 // Estetica de la columna izquierda: Vistas solo con iconos y los tres
@@ -58,8 +87,22 @@ test('columna izquierda: Vistas, Herramientas y Corte', async ({ page }, testInf
 // giro de ~180 grados y el modelo se vuelve loco. Aqui se vigila que el primer
 // arrastre sea pequeno y que el arriba siga perpendicular a la mirada.
 test('vistas superior e inferior: el primer arrastre no da un salto', async ({ page }) => {
-  const esperarFrames = () => page.evaluate(() => new Promise((r) => {
-    requestAnimationFrame(() => requestAnimationFrame(r))
+  // La inercia de Arcball puede empezar tarde si el runner va cargado y colarse
+  // en el arrastre siguiente. Se espera a que el cuaternion no cambie durante
+  // tres frames seguidos, no a un tiempo fijo.
+  const esperarQuieto = () => page.evaluate(() => new Promise((resolve) => {
+    const v = window.dentalViewer
+    let prev = v.camera.quaternion.toArray()
+    let quietos = 0
+    const tick = () => {
+      const q = v.camera.quaternion.toArray()
+      if (q.every((n, i) => Math.abs(n - prev[i]) < 1e-6)) quietos += 1
+      else quietos = 0
+      prev = q
+      if (quietos >= 3) resolve()
+      else requestAnimationFrame(tick)
+    }
+    requestAnimationFrame(tick)
   }))
   const estado = () => page.evaluate(() => {
     const v = window.dentalViewer
@@ -80,21 +123,24 @@ test('vistas superior e inferior: el primer arrastre no da un salto', async ({ p
 
   for (const vista of ['superior', 'inferior']) {
     await page.evaluate((name) => window.dentalViewer.setView(name), vista)
-    await esperarFrames()
+    await esperarQuieto()
     const antes = await estado()
 
     // Arrastre horizontal corto (8 px), como el primer gesto al mover el modelo.
     await page.mouse.move(antes.center.x, antes.center.y)
     await page.mouse.down()
     await page.mouse.move(antes.center.x + 8, antes.center.y)
-    await esperarFrames()
+    // Arcball solo arranca la inercia si se suelta antes de 120 ms desde el
+    // ultimo movimiento. Con esta pausa se mide el primer arrastre, no el giro
+    // extra de un "flick", que depende del ritmo del runner.
+    await page.waitForTimeout(150)
     await page.mouse.up()
-    await page.waitForTimeout(500)
+    await esperarQuieto()
     const trasArrastre = await estado()
     const giro = grados(antes.quaternion, trasArrastre.quaternion)
 
     check(`${vista}: el primer arrastre no pega un salto`, giro < 20,
-      `${giro.toFixed(1)} grados por 8 px`)
+      `${giro.toFixed(1)} grados por 8 px (mirada ${antes.forward.map((n) => n.toFixed(2))} -> ${trasArrastre.forward.map((n) => n.toFixed(2))})`)
     check(`${vista}: el arriba sigue perpendicular a la mirada`,
       Math.abs(dot(trasArrastre.up, trasArrastre.forward)) < 0.05,
       `up=${trasArrastre.up.map((n) => n.toFixed(2))} mirada=${trasArrastre.forward.map((n) => n.toFixed(2))}`)
@@ -111,7 +157,7 @@ test('vistas superior e inferior: el primer arrastre no da un salto', async ({ p
         cancelable: true,
       }))
     }, trasArrastre.center)
-    await page.waitForTimeout(500)
+    await esperarQuieto()
     const trasZoom = await estado()
     check(`${vista}: el zoom acerca sin cambiar la orientacion`,
       trasZoom.zoom > trasArrastre.zoom &&

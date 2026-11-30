@@ -373,6 +373,12 @@ function updateViewCube() {
 }
 
 viewer.on('frame', updateViewCube)
+// Las vistas programaticas (setView, frameModel, marcadores) ya han dejado la
+// camara colocada cuando emiten su evento. Actualizar aqui el cubo evita que
+// una cara siga marcada como activa hasta el siguiente frame pintado, que en
+// WebKit puede tardar mas de lo que dura un clic.
+viewer.on('view', updateViewCube)
+viewer.on('framed', updateViewCube)
 
 // --- Eventos del visor -----------------------------------------------------
 

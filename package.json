@@ -14,12 +14,12 @@
     "test:e2e": "playwright test"
   },
   "dependencies": {
-    "three": "^0.186.1",
-    "three-mesh-bvh": "^0.9.15",
+    "three": "^0.187.0",
+    "three-mesh-bvh": "^0.10.0",
     "three-pivot-controls": "^0.1.0"
   },
   "devDependencies": {
-    "@playwright/test": "^1.63.0",
-    "vite": "^8.3.1"
+    "@playwright/test": "^1.65.1",
+    "vite": "^8.4.0"
   }
 }

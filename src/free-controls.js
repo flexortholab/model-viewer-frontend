@@ -139,6 +139,21 @@ export class FreeOrbitControls extends THREE.EventDispatcher {
     this.camera.updateMatrixWorld()
     this.arc.target.copy(this.arc.target)
     this.arc.setCamera(this.camera)
+    this._syncGizmoMatrix()
+  }
+
+  /**
+   * Pone al dia la matriz del gizmo interno de Arcball.
+   *
+   * `makeGizmos()` recoloca el gizmo (posicion, cuaternion y escala) pero no
+   * actualiza su `matrix`. Al empezar un gesto, `updateMatrixState()` copia esa
+   * matriz, asi que tras mover la camara desde fuera (una vista, un marcador o
+   * un desplazamiento anterior) se quedaba con la pose vieja: el siguiente
+   * zoom o desplazamiento con el boton derecho pegaba un salto. Con la matriz
+   * sincronizada, el gesto parte siempre de la posicion real del gizmo.
+   */
+  _syncGizmoMatrix() {
+    this.arc?._gizmos?.updateMatrix?.()
   }
 
   /**
@@ -166,6 +181,7 @@ export class FreeOrbitControls extends THREE.EventDispatcher {
     arc._currentTarget.copy(arc.target)
     arc._tbRadius = arc.calculateTbRadius(this.camera)
     arc.makeGizmos(arc.target, arc._tbRadius)
+    this._syncGizmoMatrix()
   }
 
   /** Angulo polar equivalente, derivado de la orientacion real de la camara. */

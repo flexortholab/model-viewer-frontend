@@ -165,3 +165,78 @@ test('vistas superior e inferior: el primer arrastre no da un salto', async ({ p
       `zoom ${trasArrastre.zoom.toFixed(2)} -> ${trasZoom.zoom.toFixed(2)}`)
   }
 })
+
+// Al desplazar con el boton derecho, Arcball deja la matriz de su gizmo en la
+// pose del ultimo gesto. Si despues se pulsa una vista, `makeGizmos()` recoloca
+// el gizmo pero no actualiza su matriz, y el siguiente zoom o desplazamiento
+// parte de la pose vieja: el modelo pega un salto. Aqui se comprueba que tras
+// un desplazamiento y una vista, el zoom no descentra la pieza y que el
+// siguiente desplazamiento sigue exactamente al raton.
+test('tras desplazar y pulsar una vista, zoom y desplazamiento no dan saltos', async ({ page }) => {
+  const estado = () => page.evaluate(() => {
+    const v = window.dentalViewer
+    const c = v.camera
+    const centro = v.model.bounds.getCenter(new c.position.constructor())
+    const ndc = centro.clone().project(c)
+    const r = v.renderer.domElement.getBoundingClientRect()
+    return {
+      quaternion: c.quaternion.toArray(),
+      zoom: c.zoom,
+      model: {
+        x: r.left + ((ndc.x + 1) / 2) * r.width,
+        y: r.top + ((1 - ndc.y) / 2) * r.height,
+      },
+      center: { x: r.left + r.width / 2, y: r.top + r.height / 2 },
+    }
+  })
+  const dot = (a, b) => a.reduce((sum, value, index) => sum + value * b[index], 0)
+  const desplazar = async (dx, dy) => {
+    const { center } = await estado()
+    await page.mouse.move(center.x, center.y)
+    await page.mouse.down({ button: 'right' })
+    await page.mouse.move(center.x + dx, center.y + dy)
+    await page.mouse.up({ button: 'right' })
+    await page.waitForTimeout(300)
+  }
+  // `page.mouse.wheel` falla en WebKit movil: el evento se lanza en la pagina.
+  const zoom = () => page.evaluate(() => {
+    const v = window.dentalViewer
+    const r = v.renderer.domElement.getBoundingClientRect()
+    v.renderer.domElement.dispatchEvent(new WheelEvent('wheel', {
+      deltaY: -240,
+      clientX: r.left + r.width / 2,
+      clientY: r.top + r.height / 2,
+      bubbles: true,
+      cancelable: true,
+    }))
+  })
+
+  for (const vista of ['frontal', 'isometrica']) {
+    await page.evaluate(() => window.dentalViewer.setView('isometrica'))
+    await page.waitForTimeout(300)
+    // Desplazamiento previo: deja la matriz interna del gizmo en otra pose.
+    await desplazar(60, 40)
+    await page.evaluate((name) => window.dentalViewer.setView(name), vista)
+    await page.waitForTimeout(500)
+
+    const antes = await estado()
+    await zoom()
+    await page.waitForTimeout(400)
+    const trasZoom = await estado()
+    check(`${vista}: tras desplazar, el zoom no descentra el modelo`,
+      Math.abs(trasZoom.model.x - antes.model.x) < 1 &&
+      Math.abs(trasZoom.model.y - antes.model.y) < 1,
+      `${antes.model.x.toFixed(1)},${antes.model.y.toFixed(1)} -> ${trasZoom.model.x.toFixed(1)},${trasZoom.model.y.toFixed(1)}`)
+    check(`${vista}: el zoom no gira la camara`,
+      Math.abs(dot(antes.quaternion, trasZoom.quaternion)) > 1 - 1e-4)
+
+    await desplazar(40, 20)
+    const trasPan = await estado()
+    check(`${vista}: tras una vista, el desplazamiento sigue al raton`,
+      Math.abs(trasPan.model.x - trasZoom.model.x - 40) < 1.5 &&
+      Math.abs(trasPan.model.y - trasZoom.model.y - 20) < 1.5,
+      `${(trasPan.model.x - trasZoom.model.x).toFixed(1)},${(trasPan.model.y - trasZoom.model.y).toFixed(1)} por 40,20`)
+    check(`${vista}: el desplazamiento no gira la camara`,
+      Math.abs(dot(trasZoom.quaternion, trasPan.quaternion)) > 1 - 1e-6)
+  }
+})

@@ -143,6 +143,11 @@ Pendiente de sesiones anteriores (no bloqueante):
   giro (roll), en vez de recolocarse con el arriba del mundo y pegar un giro
   raro. Los pasos antiguos sin cuaternión conservan el balanceo actual
   proyectado sobre su dirección de vista.
+- **Sin salto al desplazar después de una vista:** ArcballControls recoloca su
+  gizmo interno al colocar la cámara, pero deja su matriz con la pose anterior.
+  El siguiente zoom o desplazamiento con el botón derecho partía de ahí y el
+  modelo saltaba (hasta ~70 px). `FreeOrbitControls` actualiza la matriz del
+  gizmo en `sync()` y `syncPose()`.
 - **Tijeras sin perder el balanceo y con perfil determinista:** reencuadrar la
   escena al pulsar las tijeras conserva la orientación de la cámara. El corte
   se gira 90° a perfil tomando los ejes de la pantalla (normal = arriba de la

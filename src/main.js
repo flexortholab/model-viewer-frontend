@@ -13,6 +13,7 @@ import { createCaseHistory } from './case-history.js'
 import { formatMm } from './units.js'
 import { loadBundle, saveBundle } from './clipboard.js'
 import { BRAND, applyBrand } from './brand.js'
+import { MARKER_LABELS, markerKindForLabel } from './marker-labels.js'
 
 applyBrand()
 
@@ -35,9 +36,22 @@ const docTitle = document.getElementById('doc-title')
 const loader = document.getElementById('loader')
 const loaderText = document.getElementById('loader-text')
 const markerDialog = document.getElementById('marker-dialog')
+const markerDialogTitle = document.getElementById('marker-dialog-title')
 const markerDialogText = document.getElementById('marker-dialog-text')
+const markerDialogLabels = document.getElementById('marker-dialog-labels')
 const markerKindButtons = [...document.querySelectorAll('[data-marker-kind]')]
 const markerDialogError = document.getElementById('marker-dialog-error')
+const markerLabelButtons = []
+for (const label of MARKER_LABELS) {
+  const button = document.createElement('button')
+  button.type = 'button'
+  button.dataset.markerLabel = label
+  button.textContent = label
+  button.setAttribute('aria-pressed', 'false')
+  button.addEventListener('click', () => selectMarkerLabel(label))
+  markerDialogLabels?.append(button)
+  markerLabelButtons.push(button)
+}
 
 const mobileUi = document.getElementById('mobile-ui')
 const mobileToolbar = document.getElementById('mobile-toolbar')
@@ -263,10 +277,7 @@ function markerItem(marker, index, { mobile = false, total = 1 } = {}) {
     text.addEventListener('dblclick', (event) => {
       event.stopPropagation()
       if (readOnly) return
-      const next = window.prompt('Texto del marcador:', marker.text ?? '')
-      if (next === null) return
-      viewer.updateMarker(marker.id, { text: next.trim() })
-      renderMarkers()
+      openMarkerDialog(null, marker)
     })
   }
 
@@ -518,6 +529,7 @@ function toggleMeasure() {
 
 const MARKER_KINDS = ['note', 'warning', 'screw']
 let pendingMarkerPoint = null
+let editingMarkerId = null
 let selectedMarkerKind = 'note'
 
 function setSelectedMarkerKind(kind) {
@@ -525,6 +537,24 @@ function setSelectedMarkerKind(kind) {
   for (const button of markerKindButtons) {
     button.setAttribute('aria-pressed', String(button.dataset.markerKind === selectedMarkerKind))
   }
+}
+
+/** Marca como pulsada la etiqueta rapida que coincide con el texto actual. */
+function syncMarkerLabelButtons(text = '') {
+  for (const button of markerLabelButtons) {
+    button.setAttribute('aria-pressed', String(button.dataset.markerLabel === text))
+  }
+}
+
+function selectMarkerLabel(label) {
+  if (markerDialogText) markerDialogText.value = label
+  syncMarkerLabelButtons(label)
+  const kind = markerKindForLabel(label)
+  if (kind) setSelectedMarkerKind(kind)
+  clearMarkerDialogError()
+  // En escritorio el foco vuelve al texto para poder confirmar con Enter.
+  // En tactil no se abre el teclado encima del dialogo al elegir etiqueta.
+  if (!window.matchMedia?.('(pointer: coarse)').matches) focusMarkerDialogText()
 }
 
 function clearMarkerDialogError() {
@@ -551,11 +581,14 @@ function focusMarkerDialogText() {
   })
 }
 
-function openMarkerDialog(point) {
+function openMarkerDialog(point, marker = null) {
   pendingMarkerPoint = point
-  if (markerDialogText) markerDialogText.value = ''
+  editingMarkerId = marker?.id ?? null
+  if (markerDialogTitle) markerDialogTitle.textContent = marker ? 'Editar marcador' : 'Nuevo marcador'
+  if (markerDialogText) markerDialogText.value = marker?.text ?? ''
+  syncMarkerLabelButtons(marker?.text ?? '')
   clearMarkerDialogError()
-  setSelectedMarkerKind('note')
+  setSelectedMarkerKind(marker?.kind ?? 'note')
   markerDialog.hidden = false
   focusMarkerDialogText()
 }
@@ -563,10 +596,11 @@ function openMarkerDialog(point) {
 function closeMarkerDialog() {
   markerDialog.hidden = true
   pendingMarkerPoint = null
+  editingMarkerId = null
 }
 
 function confirmMarkerDialog() {
-  if (!pendingMarkerPoint) {
+  if (!pendingMarkerPoint && !editingMarkerId) {
     closeMarkerDialog()
     return
   }
@@ -574,6 +608,12 @@ function confirmMarkerDialog() {
   if (!text) {
     // El texto es obligatorio: no se crea el marcador y se mantiene el dialogo.
     showMarkerDialogError()
+    return
+  }
+  if (editingMarkerId) {
+    viewer.updateMarker(editingMarkerId, { text, kind: selectedMarkerKind })
+    showHint(`Marcador actualizado: ${text}`)
+    closeMarkerDialog()
     return
   }
   viewer.addMarker({ position: pendingMarkerPoint, text, kind: selectedMarkerKind })
@@ -599,7 +639,14 @@ markerDialog?.addEventListener('keydown', (event) => {
     closeMarkerDialog()
   }
 })
-markerDialogText?.addEventListener('input', clearMarkerDialogError)
+markerDialogText?.addEventListener('input', () => {
+  clearMarkerDialogError()
+  const text = markerDialogText.value.trim()
+  syncMarkerLabelButtons(text)
+  // Si se escribe una etiqueta rapida a mano, aplica tambien su clase.
+  const kind = markerKindForLabel(text)
+  if (kind) setSelectedMarkerKind(kind)
+})
 markerDialogText?.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') {
     event.preventDefault()
